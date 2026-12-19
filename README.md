@@ -159,7 +159,7 @@ updated in place, so the copy goes stale silently.
 
 ## Requires
 
-Omarchy 4 (Hyprland 0.56+, Lua config), `wl-clipboard`, `jq`.
+Omarchy 4 (Hyprland 0.56+, Lua config), `wl-clipboard`.
 
 ## License
 

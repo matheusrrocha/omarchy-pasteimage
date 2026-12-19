@@ -15,36 +15,53 @@
 
 set -uo pipefail
 
-# Resolved so the keybinding points at the real file even when this script is
-# invoked through the ~/.local/bin symlink.
-SELF=$(readlink -f "${BASH_SOURCE[0]}")
+# Resolved lazily in cmd_apply_binding so hot-path paste-terminal avoids a fork.
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
 MARKER="$STATE_DIR/pasteimage-enabled"
 
 # Hyprland tags terminals in default/hypr/apps/terminals.lua. Dynamic tags carry
-# a trailing "*", hence the strip.
+# a trailing "*", hence the optional "*".
 is_terminal() {
-  hyprctl -j activewindow 2>/dev/null |
-    jq -e '[.tags[]? | sub("\\*$"; "")] | index("terminal")' >/dev/null 2>&1
+  local line
+  while IFS= read -r line; do
+    if [[ $line == *tags:* ]]; then
+      [[ $line =~ (^|[[:space:],:])terminal\*?([[:space:],]|$) ]] && return 0
+      return 1
+    fi
+  done < <(hyprctl activewindow 2>/dev/null)
+  return 1
 }
 
 has_image() {
-  wl-paste --list-types 2>/dev/null | grep -qE '^image/'
+  local types
+  types=$(wl-paste --list-types 2>/dev/null) || return 1
+  [[ $'\n'"$types" == *$'\n'image/* ]]
 }
 
-# $1=mods $2=key. The down/up split works around send_shortcut sometimes leaving
-# synthetic key state stuck or repeating (hyprwm/Hyprland#14099).
+# $1=mods $2=key. Single hyprctl eval dispatches down immediately and releases
+# via Hyprland's own oneshot timer (matching default/hypr/bindings/clipboard.lua
+# and working around hyprwm/Hyprland#14099 without blocking bash or spawning a
+# second hyprctl process).
 send_key() {
   local mods=$1 key=$2
-  hyprctl dispatch \
-    "hl.dsp.send_key_state({ mods = \"$mods\", key = \"$key\", state = \"down\" })" >/dev/null
-  sleep 0.05
-  hyprctl dispatch \
-    "hl.dsp.send_key_state({ mods = \"$mods\", key = \"$key\", state = \"up\" })" >/dev/null
+  hyprctl eval \
+    "hl.dispatch(hl.dsp.send_key_state({ mods = \"$mods\", key = \"$key\", state = \"down\" })) hl.timer(function() hl.dispatch(hl.dsp.send_key_state({ mods = \"$mods\", key = \"$key\", state = \"up\" })) end, { timeout = 50, type = \"oneshot\" })" \
+    >/dev/null
 }
 
-# SUPER+V. Preserves stock behaviour everywhere except the case it exists to fix:
-# a terminal holding an image, which gets Ctrl+V so the TUI can claim it.
+# Fast path called by the in-process Lua SUPER+V binding when Hyprland already
+# confirmed the focused window carries the `terminal` tag (skips activewindow).
+cmd_paste_terminal() {
+  if ! has_image; then
+    send_key SHIFT Insert
+  else
+    send_key CTRL V
+  fi
+}
+
+# SUPER+V fallback when invoked directly. Preserves stock behaviour everywhere
+# except the case it exists to fix: a terminal holding an image, which gets
+# Ctrl+V so the TUI can claim it.
 cmd_paste() {
   if is_terminal && ! has_image; then
     send_key SHIFT Insert
@@ -87,12 +104,16 @@ lua_quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"
 # never destroys a service component, so there is no teardown hook. If the
 # script is gone, the keypress reloads the config and hands SUPER+V straight
 # back to the user's own binding instead of dying.
+#
+# Non-terminal windows dispatch Ctrl+V directly in Hyprland Lua (0 forks); only
+# terminal-tagged windows shell out to check the clipboard MIME type.
 cmd_apply_binding() {
   [[ -e $MARKER ]] || return 0
 
-  local exec_cmd lua
-  exec_cmd="test -x $(shell_quote "$SELF") && exec $(shell_quote "$SELF") paste || hyprctl reload config-only"
-  lua="hl.unbind(\"SUPER + V\") hl.bind(\"SUPER + V\", hl.dsp.exec_cmd($(lua_quote "$exec_cmd")), { description = \"Universal paste\" })"
+  local self exec_cmd lua
+  self=$(readlink -f "${BASH_SOURCE[0]}")
+  exec_cmd="test -x $(shell_quote "$self") && exec $(shell_quote "$self") paste-terminal || hyprctl reload config-only"
+  lua="hl.unbind(\"SUPER + V\") hl.bind(\"SUPER + V\", function() local w = hl.get_active_window() if w then for _, t in ipairs(w.tags or {}) do if t:gsub(\"%*$\", \"\") == \"terminal\" then hl.dispatch(hl.dsp.exec_cmd($(lua_quote "$exec_cmd"))) return end end end hl.dispatch(hl.dsp.send_key_state({ mods = \"CTRL\", key = \"V\", state = \"down\" })) hl.timer(function() hl.dispatch(hl.dsp.send_key_state({ mods = \"CTRL\", key = \"V\", state = \"up\" })) end, { timeout = 50, type = \"oneshot\" }) end, { description = \"Universal paste\" })"
 
   hyprctl eval "$lua" >/dev/null
 }
@@ -115,7 +136,7 @@ cmd_disable() {
 
 cmd_check() {
   local missing=0 dep
-  for dep in hyprctl jq wl-paste wl-copy; do
+  for dep in hyprctl wl-paste wl-copy; do
     if command -v "$dep" >/dev/null; then
       echo "  ok       $dep"
     else
@@ -159,6 +180,8 @@ Usage: omarchy-pasteimage <command>
   check                          Report opt-in state, dependencies, and what
                                  paste would do right now.
   paste                          Image-aware universal paste. Bound to SUPER+V.
+  paste-terminal                 Fast path when active window is already known
+                                 to be a terminal.
   paste-entry <mime> <path>      Copy a file to the clipboard and paste it.
                                  Used by the cloned clipboard overlay.
   apply-binding                  Re-assert the binding if opted in. Called by
@@ -171,6 +194,7 @@ enable) shift; cmd_enable "$@" ;;
 disable) shift; cmd_disable "$@" ;;
 apply-binding) shift; cmd_apply_binding "$@" ;;
 paste) shift; cmd_paste "$@" ;;
+paste-terminal) shift; cmd_paste_terminal "$@" ;;
 paste-entry) shift; cmd_paste_entry "$@" ;;
 check) shift; cmd_check "$@" ;;
 -h | --help | help | "") usage ;;
