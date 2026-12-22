@@ -22,10 +22,14 @@ MARKER="$STATE_DIR/pasteimage-enabled"
 # Hyprland tags terminals in default/hypr/apps/terminals.lua. Dynamic tags carry
 # a trailing "*", hence the optional "*".
 is_terminal() {
-  local line
+  local line tag tags
   while IFS= read -r line; do
-    if [[ $line == *tags:* ]]; then
-      [[ $line =~ (^|[[:space:],:])terminal\*?([[:space:],]|$) ]] && return 0
+    if [[ $line =~ ^[[:space:]]+tags:(.*)$ ]]; then
+      IFS=, read -ra tags <<<"${BASH_REMATCH[1]}"
+      for tag in "${tags[@]}"; do
+        tag=${tag# }
+        [[ ${tag%\*} == terminal ]] && return 0
+      done
       return 1
     fi
   done < <(hyprctl activewindow 2>/dev/null)
