@@ -1,9 +1,9 @@
 #!/bin/bash
 # pasteimage — image-aware universal paste for Omarchy.
 #
-# Omarchy's stock "Universal paste" (SUPER+V) sends Shift+Insert whenever the
+# Omarchy's stock "Universal paste" (SUPER+V) sends Ctrl+Shift+V whenever the
 # focused window carries Hyprland's `terminal` tag. Terminals implement
-# Shift+Insert as paste_from_clipboard, which is text-only, so pasting an image
+# Ctrl+Shift+V as paste_from_clipboard, which is text-only, so pasting an image
 # into a TUI is a silent no-op. This routes those to Ctrl+V instead, which
 # terminals pass straight through to the running program — Claude Code and
 # friends then read the image off the clipboard themselves.
@@ -57,7 +57,7 @@ send_key() {
 # confirmed the focused window carries the `terminal` tag (skips activewindow).
 cmd_paste_terminal() {
   if ! has_image; then
-    send_key SHIFT Insert
+    send_key "CTRL SHIFT" V
   else
     send_key CTRL V
   fi
@@ -68,7 +68,7 @@ cmd_paste_terminal() {
 # Ctrl+V so the TUI can claim it.
 cmd_paste() {
   if is_terminal && ! has_image; then
-    send_key SHIFT Insert
+    send_key "CTRL SHIFT" V
   else
     send_key CTRL V
   fi
@@ -183,9 +183,9 @@ Usage: omarchy-pasteimage <command>
   disable                        Hand SUPER+V back to your Hyprland config.
   check                          Report opt-in state, dependencies, and what
                                  paste would do right now.
-  paste                          Image-aware universal paste. Bound to SUPER+V.
+  paste                          Image-aware universal paste.
   paste-terminal                 Fast path when active window is already known
-                                 to be a terminal.
+                                 to be a terminal. Run by SUPER+V.
   paste-entry <mime> <path>      Copy a file to the clipboard and paste it.
                                  Used by the cloned clipboard overlay.
   apply-binding                  Re-assert the binding if opted in. Called by

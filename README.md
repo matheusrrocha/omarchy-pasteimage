@@ -16,8 +16,8 @@ to `wl-paste --type image/png` and attaches the result.
 
 The keybinding is what swallows it. Omarchy's stock `SUPER+V` — "Universal
 paste", in `/usr/share/omarchy/default/hypr/bindings/clipboard.lua` — sends
-**Shift+Insert** whenever the focused window carries Hyprland's `terminal` tag.
-Terminals implement Shift+Insert as `paste_from_clipboard`, which is text-only.
+**Ctrl+Shift+V** whenever the focused window carries Hyprland's `terminal` tag.
+Terminals implement Ctrl+Shift+V as `paste_from_clipboard`, which is text-only.
 An image clipboard is a silent no-op.
 
 ## What it does
@@ -29,7 +29,7 @@ through to the running program. Every other case keeps stock behaviour:
 | Focused window | Clipboard | Sent |
 | --- | --- | --- |
 | Terminal | image | `Ctrl+V` ← the fix |
-| Terminal | text | `Shift+Insert` (stock) |
+| Terminal | text | `Ctrl+Shift+V` (stock) |
 | Anything else | either | `Ctrl+V` (stock) |
 
 ## Which agents this works with
@@ -81,7 +81,8 @@ omarchy plugin remove rocha.pasteimage
 ```
 
 `disable` alone is enough to get `SUPER+V` back. If you remove the plugin without
-disabling first, the next `SUPER+V` press restores your binding by itself — see
+disabling first, the next `SUPER+V` press in a terminal restores your binding by
+itself — see
 [Why the binding heals itself](#why-the-binding-heals-itself).
 
 ## How it claims the binding
@@ -93,8 +94,10 @@ with non-legacy parsers. Use eval."* So the binding goes in through
 
 ```lua
 hl.unbind("SUPER + V")
-hl.bind("SUPER + V", hl.dsp.exec_cmd(".../bin/omarchy-pasteimage paste"),
-        { description = "Universal paste" })
+hl.bind("SUPER + V", function()
+  -- terminal-tagged window: exec ".../bin/omarchy-pasteimage paste-terminal"
+  -- anything else: send Ctrl+V right here, without starting a process
+end, { description = "Universal paste" })
 ```
 
 The `unbind` matters — without it the config's own `SUPER+V` stays registered
@@ -115,12 +118,13 @@ go dead the moment the plugin was removed.
 So the exec is guarded instead:
 
 ```sh
-test -x <plugin>/bin/omarchy-pasteimage && exec <plugin>/bin/omarchy-pasteimage paste \
+test -x <plugin>/bin/omarchy-pasteimage && exec <plugin>/bin/omarchy-pasteimage paste-terminal \
   || hyprctl reload config-only
 ```
 
 If the script is gone, the keypress reloads the config, which re-registers the
-user's own `SUPER+V`. The plugin cannot leave a dead key behind.
+user's own `SUPER+V`. Other windows never run the script and keep getting
+`Ctrl+V`, so the plugin cannot leave a dead key behind.
 
 Keystrokes are injected with Hyprland's `send_key_state` dispatcher rather than
 `wtype`: a physically-held SUPER merges into a wtype-injected chord at the seat,
@@ -129,8 +133,8 @@ which would turn `Ctrl+V` into `SUPER+CTRL+V` — the clipboard manager.
 ## Optional: clipboard history images
 
 The clipboard history overlay (`SUPER+CTRL+V`) has the same gap — it hands image
-rows to `omarchy-clipboard-paste-file`, which also sends Shift+Insert. Fixing that
-means cloning the built-in overlay, since `/usr/share/omarchy` is package-owned:
+rows to `omarchy-clipboard-paste-file`, which sends Shift+Insert, also text-only.
+Fixing that means cloning the built-in overlay, since `/usr/share/omarchy` is package-owned:
 
 ```bash
 ~/.config/omarchy/plugins/rocha.pasteimage/extras/patch-clipboard-overlay
@@ -152,8 +156,8 @@ updated in place, so the copy goes stale silently.
 - After `omarchy plugin update`, run `omarchy restart shell`. `omarchy-shell` does
   not destroy a service component when its files change, so the previous instance
   keeps running alongside the new one until the shell restarts.
-- Removing the plugin costs you one `SUPER+V` press, which is spent restoring the
-  stock binding.
+- Removing the plugin costs you one `SUPER+V` press in a terminal, which is spent
+  restoring the stock binding.
 - Plugins run unsandboxed inside `omarchy-shell`. Read `Service.qml` before you
   enable it — it's about 60 lines.
 
